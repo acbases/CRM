@@ -18,18 +18,24 @@ import { fetchWithTimeout } from '@/utils/fetchWithTimeout';
 export default function Scan2Screen() {
   const router = useRouter();
   const { body } = useLocalSearchParams();
-  const visite = body
-  ? JSON.parse(body as string) as {
-      idClient:number;
-      idutilisateur: number;
-      idcategorie: number;
-      date: string;
-      statut: number;
-      type: number;
-      idtype: number;
-      object: string;
+  let visite: {
+    idClient: number;
+    idutilisateur: number;
+    idcategorie: number;
+    date: string;
+    statut: number;
+    type: number;
+    idtype: number;
+    object: string;
+  } | null = null;
+  if (typeof body === 'string' && body) {
+    try {
+      visite = JSON.parse(body);
+    } catch (err) {
+      console.log('scan2: body param invalide', err);
+      visite = null;
     }
-  : null;
+  }
 
   const [permission, requestPermission] = useCameraPermissions();
 

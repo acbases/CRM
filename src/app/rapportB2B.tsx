@@ -251,6 +251,10 @@ useEffect(() => {
 
 const handleSubmit = async () => {
   if (submitting) return; // sécurité supplémentaire, en plus du disabled du bouton
+  if (!user?.id) {
+    Alert.alert('Erreur', 'Utilisateur non connecté');
+    return;
+  }
   setSubmitting(true);
   try {
     let visiteId: string | number;
@@ -412,7 +416,7 @@ const handleSubmit = async () => {
               <View style={styles.clientRow}>
                 <Ionicons name="person-outline" size={16} color={C.primary} style={styles.rowIcon} />
                 <Text style={styles.clientMeta}>
-                  {(user.name) || '—'} {(user.firstname) || '—'}
+                  {(user?.name) || '—'} {(user?.firstname) || '—'}
                 </Text>
               </View>
 

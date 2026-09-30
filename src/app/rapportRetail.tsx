@@ -312,6 +312,10 @@ const buildRefPrix = () => {
   // ===================== SUBMIT =====================
 const handleSubmit = async () => {
   if (isSubmitting) return; // bloque double-tap et appels concurrents
+  if (!user?.id) {
+    Alert.alert('Erreur', 'Utilisateur non connecté');
+    return;
+  }
   setIsSubmitting(true);
 
   try {
@@ -697,7 +701,7 @@ const handleSubmit = async () => {
           <View style={styles.clientRow}>
             <Ionicons name="person-outline" size={16} color={C.primary} style={styles.rowIcon} />
             <Text style={styles.clientMeta}>
-              {(user.name) || '—'} {(user.firstname) || '—'}
+              {(user?.name) || '—'} {(user?.firstname) || '—'}
             </Text>
           </View>
 

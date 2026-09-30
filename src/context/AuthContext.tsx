@@ -22,9 +22,16 @@ export const AuthProvider = ({ children }: any) => {
   // 🔄 load session
   useEffect(() => {
     const loadUser = async () => {
-      const data = await AsyncStorage.getItem('user');
-      setUser(data ? JSON.parse(data) : null);
-      setLoading(false);
+      try {
+        const data = await AsyncStorage.getItem('user');
+        setUser(data ? JSON.parse(data) : null);
+      } catch (err) {
+        console.log('AuthContext: session stockée invalide, réinitialisation', err);
+        await AsyncStorage.removeItem('user').catch(() => {});
+        setUser(null);
+      } finally {
+        setLoading(false);
+      }
     };
 
     loadUser();
