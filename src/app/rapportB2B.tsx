@@ -255,6 +255,10 @@ const handleSubmit = async () => {
     Alert.alert('Erreur', 'Utilisateur non connecté');
     return;
   }
+  if (!photo) {
+    Alert.alert('Photo obligatoire', 'Veuillez choisir une photo avant d’enregistrer le rapport.');
+    return;
+  }
   setSubmitting(true);
   try {
     let visiteId: string | number;
@@ -310,7 +314,7 @@ const handleSubmit = async () => {
       selectedCorrespondant ? String(selectedCorrespondant.correspondant.id) : ''
     );
 
-    const filename = photo?.split('/').pop() || 'photo.jpg';
+    const filename = photo.split('/').pop() || 'photo.jpg';
     const match = /\.(\w+)$/.exec(filename);
     formData.append('sary', {
       uri: photo,
@@ -489,7 +493,7 @@ const handleSubmit = async () => {
           <View style={styles.block}>
             <View style={styles.labelRow}>
               <Ionicons name="camera-outline" size={14} color={C.grey} style={styles.labelIcon} />
-              <Text style={styles.label}>Photo</Text>
+              <Text style={styles.label}>Photo *</Text>
             </View>
             <TouchableOpacity style={styles.uploadBtn} onPress={pickImage} activeOpacity={0.85}>
               <Ionicons name="camera-outline" size={18} color={C.white} style={{ marginRight: 8 }} />

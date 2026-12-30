@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,8 +10,19 @@ import {
 
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Location from 'expo-location';
-import { useRouter,useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { BASE_URL } from '../config/api';
+
+// Âge maximum accepté pour une position (en ms) au moment du scan
+const MAX_LOCATION_AGE = 30 * 1000;
+// Délai max pour obtenir une position fraîche
+const LOCATION_TIMEOUT = 20 * 1000;
+
+type UserLocation = {
+  latitude: number;
+  longitude: number;
+  timestamp: number;
+};
 
 export default function ScanScreen() {
   const router = useRouter();
@@ -21,48 +32,116 @@ export default function ScanScreen() {
 
   const [scanned, setScanned] = useState(false);
   const [loadingLocation, setLoadingLocation] = useState(true);
+  const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
 
-  const [userLocation, setUserLocation] = useState<{
-    latitude: number;
-    longitude: number;
-  } | null>(null);
+  // Indique si l'écran est actuellement affiché (évite les setState après sortie)
+  const isActiveRef = useRef(false);
+  // Abonnement GPS en cours, pour pouvoir l'arrêter
+  const watchRef = useRef<Location.LocationSubscription | null>(null);
 
-  // ===================== PERMISSIONS =====================
-  useEffect(() => {
-    if (!permission?.granted) {
-      requestPermission();
-    }
-    initLocation();
-  }, []);
+  const stopWatch = () => {
+    watchRef.current?.remove();
+    watchRef.current = null;
+  };
 
-  // ===================== GPS =====================
-  const initLocation = async () => {
+  // ===================== GPS SANS CACHE =====================
+  // On écoute le GPS et on ne garde que la première position produite
+  // APRÈS le début de la demande : une position en cache est ignorée.
+  const getFreshLocation = (): Promise<UserLocation> => {
+    return new Promise(async (resolve, reject) => {
+      const startTime = Date.now();
+      let done = false;
+
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        stopWatch();
+        reject(new Error('Délai GPS dépassé'));
+      }, LOCATION_TIMEOUT);
+
+      try {
+        stopWatch();
+        watchRef.current = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.BestForNavigation,
+            timeInterval: 1000,
+            distanceInterval: 0,
+          },
+          (loc) => {
+            if (done) return;
+            // Ignore toute position antérieure à la demande (cache)
+            if (loc.timestamp < startTime - 1000) return;
+
+            done = true;
+            clearTimeout(timer);
+            stopWatch();
+            resolve({
+              latitude: loc.coords.latitude,
+              longitude: loc.coords.longitude,
+              timestamp: loc.timestamp,
+            });
+          }
+        );
+      } catch (err) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        stopWatch();
+        reject(err);
+      }
+    });
+  };
+
+  const initLocation = async (): Promise<UserLocation | null> => {
     try {
       setLoadingLocation(true);
+      setUserLocation(null); // on efface l'ancienne position
 
-      const { status } =
-        await Location.requestForegroundPermissionsAsync();
+      const { status } = await Location.requestForegroundPermissionsAsync();
 
       if (status !== 'granted') {
         Alert.alert('Erreur', 'Permission GPS refusée');
-        return;
+        return null;
       }
 
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High,
-      });
+      const loc = await getFreshLocation();
 
-      setUserLocation({
-        latitude: loc.coords.latitude,
-        longitude: loc.coords.longitude,
-      });
+      if (isActiveRef.current) {
+        setUserLocation(loc);
+      }
+      return loc;
     } catch (err) {
       console.log(err);
-      Alert.alert('Erreur', 'Impossible de récupérer GPS');
+      if (isActiveRef.current) {
+        Alert.alert('Erreur', 'Impossible de récupérer la position GPS');
+      }
+      return null;
     } finally {
-      setLoadingLocation(false);
+      if (isActiveRef.current) {
+        setLoadingLocation(false);
+      }
     }
   };
+
+  // ===================== À CHAQUE AFFICHAGE DE L'ÉCRAN =====================
+  // useFocusEffect se déclenche à chaque fois qu'on revient sur la page
+  // (contrairement à useEffect([]) qui ne s'exécute qu'au premier montage).
+  useFocusEffect(
+    useCallback(() => {
+      isActiveRef.current = true;
+      setScanned(false);
+
+      if (!permission?.granted) {
+        requestPermission();
+      }
+      initLocation();
+
+      return () => {
+        isActiveRef.current = false;
+        stopWatch();
+      };
+    }, [])
+  );
 
   // ===================== DISTANCE =====================
   const getDistance = (
@@ -71,7 +150,7 @@ export default function ScanScreen() {
     lat2: number,
     lon2: number
   ) => {
-    const R = 6371e3;     //50m 
+    const R = 6371e3; // rayon de la Terre en mètres
     const toRad = (v: number) => (v * Math.PI) / 180;
 
     const dLat = toRad(lat2 - lat1);
@@ -98,15 +177,21 @@ export default function ScanScreen() {
     try {
       const qr = JSON.parse(data);
 
-      if (!userLocation) {
+      // Si la position est absente ou trop ancienne, on la redemande
+      let location = userLocation;
+      if (!location || Date.now() - location.timestamp > MAX_LOCATION_AGE) {
+        location = await initLocation();
+      }
+
+      if (!location) {
         Alert.alert('Erreur', 'GPS non disponible');
         setScanned(false);
         return;
       }
 
       const distance = getDistance(
-        userLocation.latitude,
-        userLocation.longitude,
+        location.latitude,
+        location.longitude,
         qr.latitude,
         qr.longitude
       );
@@ -152,13 +237,8 @@ export default function ScanScreen() {
       <View style={styles.center}>
         <Text>Permission caméra refusée</Text>
 
-        <TouchableOpacity
-          style={styles.button}
-          onPress={requestPermission}
-        >
-          <Text style={styles.buttonText}>
-            Autoriser caméra
-          </Text>
+        <TouchableOpacity style={styles.button} onPress={requestPermission}>
+          <Text style={styles.buttonText}>Autoriser caméra</Text>
         </TouchableOpacity>
       </View>
     );
@@ -169,9 +249,7 @@ export default function ScanScreen() {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color="#d71f27" />
-        <Text style={{ marginTop: 10 }}>
-          Récupération position...
-        </Text>
+        <Text style={{ marginTop: 10 }}>Récupération position...</Text>
       </View>
     );
   }
@@ -184,21 +262,15 @@ export default function ScanScreen() {
         barcodeScannerSettings={{
           barcodeTypes: ['qr'],
         }}
-        onBarcodeScanned={
-          scanned ? undefined : handleBarCodeScanned
-        }
+        onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
       />
 
       <View style={styles.overlay}>
-        <Text style={styles.title}>
-          Scanner QR Client
-        </Text>
+        <Text style={styles.title}>Scanner QR Client</Text>
 
         <View style={styles.scanBox} />
 
-        <Text style={styles.subtitle}>
-          Placez le QR dans le cadre
-        </Text>
+        <Text style={styles.subtitle}>Placez le QR dans le cadre</Text>
       </View>
 
       {scanned && (
@@ -206,9 +278,7 @@ export default function ScanScreen() {
           style={styles.resetBtn}
           onPress={() => setScanned(false)}
         >
-          <Text style={{ color: '#fff' }}>
-            Scanner à nouveau
-          </Text>
+          <Text style={{ color: '#fff' }}>Scanner à nouveau</Text>
         </TouchableOpacity>
       )}
     </View>
